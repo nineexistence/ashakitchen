@@ -26,12 +26,10 @@ async function api(path,body,type){
  if(body){
  const {version,data}=JSON.parse(body)
  data.settings.name='ASHA KITCHEN'
- const revision=await request('/rest/v1/rpc/kitchen_save',{method:'POST',body:JSON.stringify({expected:version,payload:data})})
+ const revision=accessLevel==='manager'?await teamCall('save',{version,data}):await request('/rest/v1/rpc/kitchen_save',{method:'POST',body:JSON.stringify({expected:version,payload:data})})
  if(revision!==version+1)throw Error('Save not confirmed. Reload to check the latest records.')
  return {version:revision}}
- const rows=await request('/rest/v1/kitchen_book?select=version,records')
- if(rows.length!==1||!rows[0].records)throw Error('This account does not have access to ASHA KITCHEN.')
- return {version:rows[0].version,data:rows[0].records}
+ return teamCall('read')
 }
 async function openReceipt(f){
  try{if(!/^[a-f0-9-]{36}$/.test(f.id))throw Error('Invalid file reference')
@@ -42,12 +40,12 @@ async function openReceipt(f){
  }catch(e){alert(e.message)}
 }
 function login(){
- closeForm();D=undefined;V=undefined;actions=[];page=0;homePane=0;filter='All';q=''
- $('root').innerHTML='<main class="auth-main" style="min-height:100dvh"><div class="auth-card panel"><div class="brand"><span class="brand-mark">A</span><strong>ASHA KITCHEN</strong></div><h2>Owner sign in</h2>'+(validConfig()?'<form id="auth" class="stack">'+field('Email','email','','email','autocomplete="username" required')+field('Password','password','','password','autocomplete="current-password" required')+'<button id="enter" class="button">Sign in</button><div id="message" role="alert"></div></form>':'<p>Cloud connection needs setup. Follow the setup guide before publishing.</p>')+'</div></main>'
+ closeForm();accessLevel="blocked";canFiles=false;cloudStatus("");D=undefined;V=undefined;actions=[];page=0;homePane=0;filter='All';q=''
+ $('root').innerHTML='<main class="auth-main" style="min-height:100dvh"><div class="auth-card panel"><div class="brand"><span class="brand-mark">A</span><strong>ASHA KITCHEN</strong></div><h2>Sign in</h2>'+(validConfig()?'<form id="auth" class="stack">'+field('Email','email','','email','autocomplete="username" required')+field('Password','password','','password','autocomplete="current-password" required')+'<button id="enter" class="button">Sign in</button><div id="message" role="alert"></div></form>':'<p>Cloud connection needs setup. Follow the setup guide before publishing.</p>')+'</div></main>'
  if(!$('auth'))return
  $('auth').onsubmit=async e=>{e.preventDefault();$('enter').disabled=true;$('message').textContent='Signing in…'
  try{let s=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:$('email').value.trim(),password:$('password').value})},false)
- session=s;generation++;let r=await api('/data');D=r.data;V=r.version;render()
+ session=s;generation++;let r=await api('/data');accessLevel=r.level;canFiles=r.receipts;D=r.data;V=r.version;render()
  }catch(e){session=null;$('message').textContent=e.message;$('enter').disabled=false}}
 }
 async function logout(){
@@ -56,10 +54,16 @@ async function logout(){
 }
 function cloudStatus(s){const node=$('connection');if(node){node.hidden=!s;node.textContent=s}}
 async function refreshCloud(){
- if(!session||!D||busy||$('entry')||document.hidden)return
+ if(!session||!D||document.hidden||busy)return
  const original=V,g=generation
- try{let r=await api('/data');if(g===generation&&original===V&&!$('entry')&&!busy){if(r.version>V){D=r.data;V=r.version;render()}cloudStatus('')}}
- catch(e){cloudStatus('Could not refresh. You may be seeing older records. '+e.message)}
+ try{
+ const rights=await teamCall('access')
+ if(g!==generation)return
+ if(rights.level!==accessLevel||rights.receipts!==canFiles){await logout();cloudStatus('Your access changed. Sign in again.');return}
+ if($('entry'))return
+ let r=await api('/data')
+ if(g===generation&&original===V&&!$('entry')&&!busy&&r.level===accessLevel&&r.receipts===canFiles){if(r.version>V){D=r.data;V=r.version;render()}cloudStatus('')}
+ }catch(e){if(g===generation)cloudStatus('Could not refresh. '+e.message)}
 }
 function importBook(){
  dialog('Transfer laptop records','<p>Choose the transfer file from your laptop. This works only before the first cloud save.</p><input name="transfer" type="file" required accept=".json"><p id="progress"></p>',async x=>{
